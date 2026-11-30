@@ -20,3 +20,7 @@ Use the standard Matt Pocock triage labels. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 Use the single-context layout. See `docs/agents/domain.md`.
+
+### Verification
+
+See `docs/agents/project-settings.md` for when to verify user-facing behavior and how to record the result.
