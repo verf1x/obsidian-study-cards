@@ -9,11 +9,15 @@ Read [project settings](../../../docs/agents/project-settings.md) for when to ru
 
 ## Launch
 
-Use the Node version in `.node-version`. From the checkout of the revision under test, run `npm ci` and `npm run build`. Prepare a new vault and a separate Obsidian profile. Run the block in PowerShell 7 so the launch can set a process-local `APPDATA`. Change the executable path if Obsidian is installed elsewhere.
+Confirm the worktree is clean and `git rev-parse HEAD` equals the requested SHA. Use the Node version in `.node-version` and PowerShell 7.4 or later for a process-local `APPDATA`. Change the executable path if Obsidian is installed elsewhere.
 
 ```powershell
 $port = 9769
 if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw 'Choose a free debug port' }
+npm ci
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+npm run build
+if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
 $run = Join-Path ([IO.Path]::GetTempPath()) "study-cards-verify-$([guid]::NewGuid())"
 $vault = Join-Path $run 'vault'
 $profile = Join-Path $run 'appdata\obsidian'
@@ -34,27 +38,34 @@ $update = Get-ChildItem -LiteralPath (Join-Path $env:APPDATA 'obsidian') -Filter
 if ($update) { Copy-Item -LiteralPath $update.FullName -Destination $profile }
 $appProcess = Start-Process -FilePath 'C:\Program Files\Obsidian\Obsidian.exe' -ArgumentList @(
   "--remote-debugging-port=$port", "--user-data-dir=`"$profile`""
-) -Environment @{ APPDATA = (Split-Path -Parent $profile) } -WindowStyle Hidden -PassThru
+) -Environment @{ APPDATA = (Split-Path -Parent $profile) } -WindowStyle Hidden -PassThru -ErrorAction Stop
 [pscustomobject]@{ Run = $run; Vault = $vault; Evidence = $evidence; Pid = $appProcess.Id; Port = $port }
 ```
 
-Keep the run path and process ID for cleanup. Accept **Trust author and enable plugins** if prompted in the isolated vault. If needed, enable Study Cards under **Settings → Community plugins** in that vault.
+Keep the run path and process ID for cleanup.
 
 ## Doctor
 
-Check that `Get-NetTCPConnection -LocalPort $port -State Listen` reports the launched PID and a loopback address before connecting. `Invoke-RestMethod "http://127.0.0.1:$port/json/list"` should show the `app://obsidian.md/` page for the test window. The Obsidian title shows the version. In the renderer, read `app.vault.adapter.getBasePath()` and check that it equals `$vault`. Check that `app.plugins.plugins["study-cards"]` is loaded and that the installed `main.js`, `manifest.json`, and `styles.css` match the build's SHA-256 hashes. Ready means the command palette offers **Open Study Cards** (or **Открыть Study Cards**) in that window. Report a setup blocker if readiness cannot be established.
+Before interacting with Obsidian, check that `Get-NetTCPConnection -LocalPort $port -State Listen` reports only the launched PID and a loopback address. Check that the renderer's `app.vault.adapter.getBasePath()` equals `$vault`. Use the bundled CDP helper to check the vault and inspect the window title and plugin readiness from the terminal:
+
+```powershell
+$cdp = '.agents/skills/verify-study-cards/scripts/obsidian-cdp.mjs'
+node $cdp $port "$vault" evaluate '({ title: document.title, loaded: Boolean(app.plugins.plugins["study-cards"]) })'
+```
+
+Once the vault identity is verified, accept **Trust author and enable plugins** if prompted. If needed, enable Study Cards under **Settings → Community plugins** in that vault. Check that the plugin is loaded and that the installed `main.js`, `manifest.json`, and `styles.css` match the build's SHA-256 hashes. Ready means the command palette offers **Open Study Cards** (or **Открыть Study Cards**) in that window. Report a setup blocker if readiness cannot be established.
 
 ## Drive
 
-Use the isolated window or its verified CDP target. To open the pane over CDP, run the same registered command as the palette: `app.commands.executeCommandById("study-cards:open-study-cards")`. Use the visible controls and record what happens after each action.
+Use the isolated window or its verified CDP target. To open the pane over CDP, evaluate the same registered command as the palette: `app.commands.executeCommandById("study-cards:open-study-cards")`. Use the visible controls and record what happens after each action. The helper's `evaluate` action accepts a JavaScript expression. Inspect the rendered DOM for labels and use the corresponding controls for actions.
 
 1. Open Study Cards from the command palette. Confirm the first-use panel offers **Connect notes** and shows both Markdown examples. Capture the panel before connecting.
-2. Choose **Connect notes**. In the note list, select **HTTP — 100 вопросов** (its saved format is H2) and **Энтропия источника** (choose **Whole note** / **Вся заметка**). Name the section **First-use verification**. Confirm the selection shows 101 cards and capture the form. Select **Create and connect** / **Создать и подключить**. Verify the section and 101 cards in **Cards** / **Карточки**.
+2. Choose **Connect notes**. In the note list, select **HTTP — 100 вопросов** (its saved format is H2) and **Энтропия источника** (choose **Whole note** / **Вся заметка**). Name the section **First-use verification**. Confirm the selection shows 101 cards and capture the form. Select **Create and connect** / **Создать и подключить**. Verify and capture the section and 101 cards in **Cards** / **Карточки**.
 3. In **Practice** / **Практика**, choose **Test yourself** / **Проверить себя** and **Start free check** / **Начать проверку**. Verify a visible first question and **Show answer** / **Показать ответ**. Capture that state.
 
 ## Evidence
 
-Save the captures beside the report in `$evidence`. Before cleanup, read `Study Cards/data.json` from the test vault. Check the source paths in `data.sections` and match `data.freeSession.sectionId` to the new section. Record the relevant counts and names in the report. Inspect the files without changing study state.
+Save the captures beside the report in `$evidence`. From the terminal, use `node $cdp $port "$vault" capture (Join-Path $evidence 'first-use.png')` and choose a distinct filename for each capture. Before cleanup, read `Study Cards/data.json` from the test vault. Check the source paths in `data.sections` and match `data.freeSession.sectionId` to the new section. Record the relevant counts and names in the report. Inspect the files without changing study state.
 
 ## Report
 
