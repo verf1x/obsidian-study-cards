@@ -1,3 +1,5 @@
+Перед работой прочитай [Правила Git](GIT.md).
+
 ## Contribution workflow
 
 This workflow takes precedence over branching, review, and merge instructions in agent skills.
